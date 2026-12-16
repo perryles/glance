@@ -43,10 +43,14 @@ def main():
     identity = env.get("EXPANDED_CODE_SIGN_IDENTITY", "")
     if not re.fullmatch(r"[A-Z0-9]{10}", team) or not identity or identity == "-":
         raise RuntimeError("IR service requires an Apple-issued signing identity and team. Use GLANCE_ENABLE_INFRARED=NO for an unsigned build.")
-    architectures = env.get("ARCHS", "arm64").split()
-    if not architectures or any(item not in ("arm64", "x86_64") for item in architectures):
+    # Do not silently ship a helper with fewer architectures or a higher minimum OS than the host.
+    architectures = env["ARCHS"].split()
+    if (not architectures or len(architectures) != len(set(architectures))
+            or any(item not in ("arm64", "x86_64") for item in architectures)):
         raise RuntimeError("Unsupported infrared helper architecture")
-    minimum = env.get("MACOSX_DEPLOYMENT_TARGET", "15.0")
+    minimum = env["MACOSX_DEPLOYMENT_TARGET"]
+    if not re.fullmatch(r"[0-9]+\.[0-9]+(?:\.[0-9]+)?", minimum):
+        raise RuntimeError("Invalid infrared helper macOS deployment target")
     work = Path(env["DERIVED_FILE_DIR"]) / "glance-infrared"
     work.mkdir(parents=True, exist_ok=True)
     requirement = lambda identifier: f'anchor apple generic and identifier "{identifier}" and certificate leaf[subject.OU] = "{team}"'

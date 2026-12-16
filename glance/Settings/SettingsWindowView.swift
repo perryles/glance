@@ -32,22 +32,41 @@ struct HeaderTrailingActionKey: PreferenceKey {
     }
 }
 
+private var canShowSettings: Bool {
+    let settings = GlanceSettings.shared
+    return settings.hasCompletedOnboarding && settings.hasAcknowledgedSecurityNotice
+}
+
+private struct CloseBlockedSettingsWindow: NSViewRepresentable {
+    func makeNSView(context: Context) -> Host { Host() }
+    func updateNSView(_ view: Host, context: Context) {}
+
+    final class Host: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let blockedWindow = window else { return }
+            DispatchQueue.main.async { [weak self, weak blockedWindow] in
+                guard let blockedWindow, self?.window === blockedWindow,
+                      !canShowSettings else { return }
+                blockedWindow.close()
+            }
+        }
+    }
+}
+
 struct SettingsWindowView: View {
     let environment: AppEnvironment
     @State private var selection: SettingsTab = .general
     @State private var headerTrailingAction: HeaderAction?
-    @Environment(\.dismissWindow) private var dismissWindow
-
-    /// Defense-in-depth, not the primary gate: Settings is `.suppressed` at
-    /// launch and `AppDelegate.revealSettingsWindow()` refuses to open it
-    /// while onboarding is incomplete. A real user should never hit this
-    /// branch, only a blank frame before `dismissWindow` closes it.
+    /// The menu bar normally gates Settings before creating a window. Also
+    /// close its own host if system Settings opens before onboarding and security notice are complete.
+    /// This covers both the named window and Sonoma's Settings scene.
     var body: some View {
-        if GlanceSettings.shared.hasCompletedOnboarding {
+        if canShowSettings {
             settingsContent
         } else {
             Color.clear
-                .onAppear { dismissWindow(id: "settings") }
+                .background(CloseBlockedSettingsWindow())
         }
     }
 

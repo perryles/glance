@@ -151,9 +151,11 @@ debug section should appear in the sidebar.
 
 ## Building from source
 
+See [compatibility and release verification](docs/MACOS_COMPATIBILITY.md) for the Sonoma and Universal build checks. The public v1.2.1 download requirements above have not changed.
+
 ### Prerequisites
 
-- macOS 15+
+- A Mac that can run your selected Xcode version (build host and app deployment target are separate)
 - Xcode 26+
 - Python 3.9+ and Git, with network access for the first dependency download
 

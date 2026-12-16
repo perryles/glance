@@ -138,8 +138,9 @@ Face Lab 是一个隐藏的调试控制台，可通过实际数值测试人脸�
 
 ### 前置要求
 
-- macOS 15+
+- 可运行所选 Xcode 版本的 Mac；与 App 的最低部署版本不同
 - Xcode 26+
+- Sonoma 与 Intel 的验证方法见[兼容验收](MACOS_COMPATIBILITY.md)，现有 v1.2.1 下载要求不变。
 - Python 3.9+ 和 Git，首次下载依赖时需要网络连接
 
 ### 构建步骤
