@@ -1,0 +1,34 @@
+name: macOS compatibility
+
+on:
+  pull_request:
+    paths:
+      - 'glance/**'
+      - 'glance.xcodeproj/**'
+      - 'tools/**'
+      - '.github/workflows/macos-compatibility.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unsigned-universal:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Test compatibility and release validation
+        run: python3 -m unittest discover -s tools -p 'test_verify_*macos*.py'
+      - name: Build unsigned for Sonoma with both architectures
+        run: |
+          xcodebuild -version
+          xcodebuild -project glance.xcodeproj -scheme glance -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/glance-build" \
+            -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO GLANCE_ENABLE_INFRARED=NO \
+            'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO build
+      - name: Verify minimum OS and built Mach-O slices
+        run: |
+          python3 tools/verify_macos_compatibility.py "$RUNNER_TEMP/glance-build/Build/Products/Release/glance.app"

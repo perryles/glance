@@ -14,13 +14,31 @@ struct glanceApp: App {
 
     /// Only reliable way to reopen a `Window` scene once its `NSWindow` has fully closed.
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some Scene {
-        settingsWindow
+        if #available(macOS 15, *) {
+            settingsWindow
+        }
+        if #unavailable(macOS 15) {
+            sonomaSettings
+        }
     }
 
-    /// Suppressed so Settings doesn't appear on launch/restore. `openWindow` is captured here, not in `onAppear`, since the
-    /// window may never have appeared before the menu bar needs to open it.
+    // Sonoma's Settings scene opens on demand without the macOS 15 scene suppression APIs.
+    private var sonomaSettings: some Scene {
+        let open = openSettings
+        let delegate = appDelegate
+        DispatchQueue.main.async {
+            delegate.bindOpenWindowAction { open() }
+        }
+        return Settings {
+            SettingsWindowView(environment: delegate.environment)
+        }
+    }
+
+    /// Suppressed so Settings doesn't appear on launch/restore. Capture the opener before a window exists.
+    @available(macOS 15, *)
     private var settingsWindow: some Scene {
         let open = openWindow
         let delegate = appDelegate
