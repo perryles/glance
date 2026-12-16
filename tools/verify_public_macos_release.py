@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 
@@ -32,6 +33,40 @@ def verify_signature(path: Path, team: str, *, app: bool) -> None:
         raise ValueError("Glance.app was not signed with hardened runtime")
 
 
+def validate_profile(profile: dict, signed: dict, team: str, bundle_id: str) -> None:
+    expires = profile.get("ExpirationDate")
+    if (profile.get("ProvisionedDevices") is not None or
+            profile.get("ProvisionsAllDevices") is not True or
+            team not in profile.get("TeamIdentifier", []) or
+            "OSX" not in profile.get("Platform", []) or
+            not isinstance(expires, datetime) or
+            expires.replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc)):
+        raise ValueError("Expected an unexpired all-device macOS profile for the signing team")
+    if signed.get("com.apple.security.get-task-allow") or not signed.get("com.apple.security.device.camera"):
+        raise ValueError("Public release must enable camera access and disable debug attachment")
+    identity = signed.get("com.apple.application-identifier", "")
+    allowed = profile.get("Entitlements", {})
+    groups = signed.get("keychain-access-groups", [])
+    if (not identity.endswith("." + bundle_id) or groups != [identity] or
+            not fnmatchcase(identity, allowed.get("com.apple.application-identifier", "")) or
+            not any(fnmatchcase(identity, pattern) for pattern in allowed.get("keychain-access-groups", []))):
+        raise ValueError("Signed app and protected keychain group must match the authorized identity")
+
+
+def verify_keychain_profile(app: Path, team: str, bundle_id: str) -> None:
+    profile_path = app / "Contents/embedded.provisionprofile"
+    if not profile_path.is_file():
+        raise ValueError("Missing Developer ID profile for protected keychain access")
+
+    def read_plist(*args: str) -> dict:
+        data = subprocess.run(args, check=True, stdout=subprocess.PIPE).stdout
+        return plistlib.loads(data)
+
+    profile = read_plist("security", "cms", "-D", "-i", str(profile_path))
+    signed = read_plist("codesign", "-d", "--entitlements", ":-", str(app))
+    validate_profile(profile, signed, team, bundle_id)
+
+
 def verify_release(dmg: Path, team: str, version: str) -> None:
     verify_signature(dmg, team, app=False)
     run("xcrun", "stapler", "validate", str(dmg))
@@ -49,18 +84,14 @@ def verify_release(dmg: Path, team: str, version: str) -> None:
                 raise ValueError("Unexpected bundle identifier")
             if info.get("CFBundleShortVersionString") != version:
                 raise ValueError("Bundle version does not match the intended release")
-            profile_path = contents / "embedded.provisionprofile"
-            if profile_path.exists():
-                profile = plistlib.loads(run("security", "cms", "-D", "-i", str(profile_path)).encode())
-                expires = profile.get("ExpirationDate")
-                if (profile.get("ProvisionedDevices") is not None or
-                        profile.get("ProvisionsAllDevices") is not True or
-                        team not in profile.get("TeamIdentifier", []) or
-                        not isinstance(expires, datetime) or
-                        expires.replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc)):
-                    raise ValueError("Embedded profile is device-limited, expired or for the wrong team")
             verify_signature(app, team, app=True)
-            run("xcrun", "stapler", "validate", str(app))
+            verify_keychain_profile(app, team, info["CFBundleIdentifier"])
+            try:
+                from verify_macos_compatibility import verify_app_compatibility
+            except ImportError as error:
+                raise ValueError("Universal/Sonoma compatibility verifier unavailable") from error
+            has_ir = (contents / "MacOS/GlanceIRService").is_file() or (contents / "Resources/brio-ir-probe").is_file()
+            verify_app_compatibility(app, require_infrared=has_ir)
             run("spctl", "--assess", "--type", "execute", "--verbose=2", str(app))
         finally:
             run("hdiutil", "detach", str(mount))
@@ -82,7 +113,7 @@ def main() -> int:
     try:
         verify_release(dmg, args.team, args.version)
     except subprocess.CalledProcessError as error:
-        print(f"Release rejected: {error.stdout or error}", file=sys.stderr)
+        print(f"Release rejected: {error.stdout.decode(errors="replace") if isinstance(error.stdout, bytes) else error.stdout or error}", file=sys.stderr)
         return 1
     except (OSError, ValueError, plistlib.InvalidFileException) as error:
         print(f"Release rejected: {error}", file=sys.stderr)
